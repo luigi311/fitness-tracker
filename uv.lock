@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 
 [[package]]
@@ -86,8 +86,8 @@ wheels = [
 
 [[package]]
 name = "bleaksport"
-version = "0.3.0"
-source = { git = "https://github.com/luigi311/bleaksport?branch=main#b56861d2823c6e56bd4764fde52bde66d6b6e85c" }
+version = "0.3.1"
+source = { git = "https://github.com/luigi311/bleaksport?branch=main#55c0853d2cebc22a4f30296f4e1b9591011d716b" }
 dependencies = [
     { name = "bleak" },
     { name = "bleakheart" },
@@ -104,7 +104,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiooui" },
     { name = "bleak" },
-    { name = "dbus-fast", marker = "sys_platform == 'linux'" },
+    { name = "dbus-fast" },
     { name = "uart-devices" },
     { name = "usb-devices" },
 ]
