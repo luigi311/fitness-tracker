@@ -1,8 +1,9 @@
 """Connection status values shared by session views."""
 
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SensorKind(StrEnum):
@@ -30,6 +31,11 @@ class SensorStatus(BaseModel):
     cadence: bool = False
     power: bool = False
     distance: bool = False
+    batteries: dict[SensorKind, Annotated[int, Field(ge=0, le=100)]] = Field(default_factory=dict)
+
+    def battery_for(self, kind: SensorKind) -> int | None:
+        """Return a battery reading only while its measurement source is connected."""
+        return self.batteries.get(kind) if self.is_connected(kind) else None
 
     def is_connected(self, kind: SensorKind) -> bool:
         """Return whether the sensor identified by ``kind`` is connected."""

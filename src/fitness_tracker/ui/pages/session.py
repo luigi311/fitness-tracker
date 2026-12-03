@@ -59,6 +59,9 @@ _SESSION_CSS = b"""
 .session-view .trainer-mode { padding: 0 4px; }
 .session-view expander > title { min-height: 48px; }
 .session-view .metric-live { color: @success_color; }
+.session-view .battery-high { color: @success_color; }
+.session-view .battery-medium { color: @warning_color; }
+.session-view .battery-low { color: @error_color; }
 .session-view .session-timer { border: none; }
 .session-view .session-time-values flowboxchild { padding: 0; }
 .session-view button.stop-activity {

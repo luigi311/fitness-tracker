@@ -14,6 +14,7 @@ from bleak import BleakScanner
 from bleak.exc import BleakError
 from bleaksport import (
     CyclingMux,
+    DeviceInfo,
     HeartRateMux,
     HeartRateSample,
     MachineType,
@@ -26,6 +27,7 @@ from bleaksport.models import CyclingSample
 from loguru import logger
 
 from fitness_tracker.core.environment import Environment
+from fitness_tracker.core.sensor_status import SensorKind
 from fitness_tracker.core.sports import SportTypesEnum
 from fitness_tracker.hardware.gps_metrics import GPS_FIX_TIMEOUT_S, GpsMetricProcessor
 from fitness_tracker.hardware.location import (
@@ -106,6 +108,28 @@ def _dispatch_direct(callback: Callable[..., object], *args: object) -> object:
     return callback(*args)
 
 
+def _forget_sample_sources[T: RunningSample | CyclingSample](
+    sample: T,
+    addresses: set[str],
+) -> T:
+    """Drop retained metrics only for the specified devices."""
+    stale = {
+        field: None for field, source in sample.source_addresses.items() if source in addresses
+    }
+    if not stale:
+        return sample
+    return sample.model_copy(
+        update={
+            **stale,
+            "source_addresses": {
+                field: source
+                for field, source in sample.source_addresses.items()
+                if field not in stale
+            },
+        },
+    )
+
+
 class _DisabledLocationSource:
     """No-op source used by test-mode recorders without an injected fake."""
 
@@ -138,6 +162,7 @@ class Recorder:
             None,
         ]
         | None = None,
+        on_movement_disconnect: Callable[[str], None] | None = None,
         test_mode: bool = False,
         dispatch: Callable[..., object] | None = None,
         location_source: LocationSource | None = None,
@@ -231,7 +256,7 @@ class Recorder:
         self._sample_processor = SampleProcessor(weight_kg=weight_kg)
 
         # Connection status
-        self._link_roles: dict[str, dict[str, bool]] = {}
+        self._configure_device_info(on_movement_disconnect)
         self.hr_connected = False
         self._sensor_speed_connected = False
         self._sensor_cadence_connected = False
@@ -249,6 +274,14 @@ class Recorder:
 
         # BLE Discover devices
         self.devices: list[BLEDevice] = []
+
+    def _configure_device_info(self, on_movement_disconnect: Callable[[str], None] | None) -> None:
+        self._link_roles: dict[str, dict[str, bool]] = {}
+        self._disconnected_movement: set[str] = set()
+        self._device_info_lock = threading.Lock()
+        self._device_info: dict[str, DeviceInfo] = {}
+        self._hr_link_address: str | None = None
+        self._on_movement_disconnect = on_movement_disconnect
 
     def _configure_location_source(
         self,
@@ -1146,6 +1179,7 @@ class Recorder:
     # --- Running handling ---
     def _handle_running_sample(self, sample: RunningSample) -> None:
         """Normalize, dispatch, and store BLE readings while preserving GPS ownership."""
+        sample = self._drop_disconnected_readings(sample)
         logger.bind(data=sample).trace("Handling running sample")
         with self._recording_lock:
             generation = self._recording_generation
@@ -1175,6 +1209,7 @@ class Recorder:
 
     def _handle_cycling_sample(self, sample: CyclingSample) -> None:
         """Normalize, dispatch, and store cycling readings without replacing GPS metrics."""
+        sample = self._drop_disconnected_readings(sample)
         logger.bind(data=sample).trace("Handling cycling sample")
         with self._recording_lock:
             generation = self._recording_generation
@@ -1393,6 +1428,7 @@ class Recorder:
                 on_sample=self._handle_running_sample,
                 on_status=self._on_ble_error,
                 on_link=self._on_running_link,
+                on_device_info=self._on_device_info,
                 ble_lock=self._ble_lock,
             )
         elif self.sport_type == SportTypesEnum.biking:
@@ -1403,6 +1439,7 @@ class Recorder:
                 on_sample=self._handle_cycling_sample,
                 on_status=self._on_ble_error,
                 on_link=self._on_running_link,  # same link handler for cycling mux
+                on_device_info=self._on_device_info,
                 ble_lock=self._ble_lock,
             )
         else:
@@ -1417,7 +1454,8 @@ class Recorder:
                 await mux.stop()
             finally:
                 self._speed_mux = None
-                self._link_roles.clear()
+                with self._device_info_lock:
+                    self._link_roles.clear()
                 self._sensor_speed_connected = False
                 self._sensor_cadence_connected = False
                 self._sensor_power_connected = False
@@ -1431,10 +1469,18 @@ class Recorder:
         roles: dict[str, bool],
     ) -> None:
         """Aggregate movement and power availability across active BLE device roles."""
-        if connected:
-            self._link_roles[addr] = dict(roles)
-        else:
-            self._link_roles.pop(addr, None)
+        notify_disconnect = False
+        with self._device_info_lock:
+            reconnecting = addr in self._disconnected_movement
+            if connected:
+                self._disconnected_movement.discard(addr)
+                self._link_roles[addr] = dict(roles)
+            else:
+                notify_disconnect = self._link_roles.pop(addr, None) is not None
+                self._disconnected_movement.add(addr)
+                self._device_info.pop(addr, None)
+        if not connected or reconnecting:
+            self._forget_mux_source(addr)
         motion = any(
             active.get("rsc", False) or active.get("csc", False)
             for active in self._link_roles.values()
@@ -1446,6 +1492,22 @@ class Recorder:
             active.get("cps", False) for active in self._link_roles.values()
         )
         self._refresh_metric_connection_state()
+        if notify_disconnect and self._on_movement_disconnect is not None:
+            self._dispatch(self._on_movement_disconnect, addr)
+
+    def _forget_mux_source(self, address: str) -> None:
+        # The pinned mux carries measurements across connections. Purge this
+        # device both when it drops and after any late frames during teardown.
+        mux = self._speed_mux
+        if isinstance(mux, RunningMux) and mux._last is not None:  # noqa: SIM114, SLF001
+            mux._last = _forget_sample_sources(mux._last, {address})  # noqa: SLF001
+        elif isinstance(mux, CyclingMux) and mux._last is not None:  # noqa: SLF001
+            mux._last = _forget_sample_sources(mux._last, {address})  # noqa: SLF001
+
+    def _drop_disconnected_readings[T: RunningSample | CyclingSample](self, sample: T) -> T:
+        """Filter a late fused frame before it reaches rendering, averages, or storage."""
+        with self._device_info_lock:
+            return _forget_sample_sources(sample, self._disconnected_movement)
 
     async def _trainer_loop(self) -> None:
         trainer = self._configured_sensors[RecorderSensorKind.TRAINER]
@@ -1506,6 +1568,7 @@ class Recorder:
             on_sample=self._handle_hr_sample,
             on_status=self._on_ble_error,
             on_link=self._on_hr_link,
+            on_device_info=self._on_device_info,
             ble_lock=self._ble_lock,
         )
         try:
@@ -1522,7 +1585,63 @@ class Recorder:
         connected: bool,  # noqa: FBT001 - BLE link callback supplies positional state
         _roles: dict[str, bool],
     ) -> None:
+        with self._device_info_lock:
+            self._hr_link_address = _addr if connected else None
+            if not connected:
+                self._device_info.pop(_addr, None)
         self.hr_connected = connected
+
+    def _on_device_info(self, address: str, info: DeviceInfo) -> None:
+        """Cache per-device metadata without touching GTK from the BLE worker."""
+        with self._device_info_lock:
+            self._device_info[address] = info
+
+    def connected_movement_devices(self) -> frozenset[str]:
+        """Return addresses of active running, cycling, and power sensor links."""
+        with self._device_info_lock:
+            return frozenset(self._link_roles)
+
+    def sensor_batteries(
+        self,
+        displayed_sources: dict[SensorKind, str | None] | None = None,
+    ) -> dict[SensorKind, int]:
+        """Return batteries for displayed readings, or for an unambiguous source before data."""
+        displayed_sources = displayed_sources or {}
+        with self._device_info_lock:
+            motion_addresses = [
+                addr
+                for addr, roles in self._link_roles.items()
+                if roles.get("rsc") or roles.get("csc")
+            ]
+            power_addresses = [addr for addr, roles in self._link_roles.items() if roles.get("cps")]
+            heart_rate = None if self.profile.trainer_supplied_hr else self._hr_link_address
+            sources = {SensorKind.HEART_RATE: heart_rate}
+            for kind in (
+                SensorKind.SPEED,
+                SensorKind.CADENCE,
+                SensorKind.DISTANCE,
+                SensorKind.POWER,
+            ):
+                addresses = power_addresses if kind is SensorKind.POWER else motion_addresses
+                if kind in displayed_sources:
+                    address = displayed_sources[kind]
+                    sources[kind] = address if address in addresses else None
+                elif len(addresses) == 1 and not self._trainer_link_connected:
+                    address = addresses[0]
+                    if kind is SensorKind.POWER or (
+                        kind in (SensorKind.SPEED, SensorKind.CADENCE)
+                        and self._link_roles[address].get("rsc")
+                    ):
+                        sources[kind] = address
+            if self._gps_metrics is not None:
+                sources[SensorKind.SPEED] = sources[SensorKind.DISTANCE] = None
+            return {
+                kind: info.battery_percent
+                for kind, address in sources.items()
+                if address is not None
+                and (info := self._device_info.get(address)) is not None
+                and info.battery_percent is not None
+            }
 
     def _on_ble_error(self, msg: str) -> None:
         self._dispatch(self.on_error, msg)

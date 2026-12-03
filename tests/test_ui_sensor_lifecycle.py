@@ -148,6 +148,7 @@ class SensorSettingsLifecycleTests(unittest.TestCase):
         app.profile_installed = threading.Event()
         app.tracker = types.SimpleNamespace(
             on_sample=lambda _sample: None,
+            on_movement_disconnect=lambda _address: None,
             on_location_state=lambda _state, _detail: None,
             update_metric_statuses=app.profile_installed.set,
             session_open=False,

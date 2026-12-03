@@ -9,10 +9,53 @@ import gi
 from fitness_tracker.core.sensor_status import SensorKind
 
 if TYPE_CHECKING:
+    from cairo import Context
+
     from fitness_tracker.core.sensor_status import SensorStatus
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango  # noqa: E402  # ty:ignore[unresolved-import]
+
+_BATTERY_LOW_PERCENT = 20
+_BATTERY_MEDIUM_PERCENT = 50
+
+
+class BatteryGauge(Gtk.DrawingArea):
+    """Draw a compact battery with a proportional, color-coded charge level."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.percent = 0
+        self.set_content_width(16)
+        self.set_content_height(10)
+        self.set_valign(Gtk.Align.CENTER)
+        self.set_draw_func(self._draw)
+
+    def set_percent(self, percent: int) -> None:
+        """Update the charge fill and its theme-aware warning color."""
+        self.percent = percent
+        for css in ("battery-high", "battery-medium", "battery-low"):
+            self.remove_css_class(css)
+        level = (
+            "low"
+            if percent <= _BATTERY_LOW_PERCENT
+            else "medium"
+            if percent <= _BATTERY_MEDIUM_PERCENT
+            else "high"
+        )
+        self.add_css_class(f"battery-{level}")
+        self.queue_draw()
+
+    def _draw(self, _area: Gtk.DrawingArea, context: Context, _width: int, _height: int) -> None:
+        color = self.get_color()
+        context.set_source_rgba(color.red, color.green, color.blue, color.alpha)
+        context.set_line_width(1)
+        context.rectangle(0.5, 0.5, 13, 9)
+        context.stroke()
+        context.rectangle(14, 3, 2, 4)
+        context.fill()
+        context.rectangle(2, 2, 10 * self.percent / 100, 6)
+        context.fill()
 
 
 class MetricTile(Gtk.Frame):
@@ -29,6 +72,7 @@ class MetricTile(Gtk.Frame):
         super().__init__()
         self.sensor = sensor
         self._connected = False
+        self._status_display: tuple[bool, str | None, int | None] | None = None
         self._last_text = "—"
         self.set_hexpand(True)
         self.set_size_request(100, -1)
@@ -65,10 +109,14 @@ class MetricTile(Gtk.Frame):
         inner.append(details)
         self.dot = Gtk.Label(label="○ Dead", xalign=0.0)
         self.dot.add_css_class("metric-status")
+        self.battery = BatteryGauge()
+        self.status_indicator = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        self.status_indicator.append(self.battery)
+        self.status_indicator.append(self.dot)
         reading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self._reading = reading
         reading.append(self.value)
-        reading.append(self.dot)
+        reading.append(self.status_indicator)
         inner.append(reading)
         self.set_child(inner)
         self.set_status(connected=False)
@@ -79,7 +127,7 @@ class MetricTile(Gtk.Frame):
             Gtk.Orientation.HORIZONTAL if inline else Gtk.Orientation.VERTICAL,
         )
         self._reading.set_spacing(4 if inline else 0)
-        self.dot.set_valign(Gtk.Align.CENTER if inline else Gtk.Align.FILL)
+        self.status_indicator.set_valign(Gtk.Align.CENTER if inline else Gtk.Align.FILL)
         self.get_child().set_margin_start(4 if inline else 8)
         self.get_child().set_margin_end(4 if inline else 8)
 
@@ -93,16 +141,34 @@ class MetricTile(Gtk.Frame):
         self.unit.set_text(text)
         self.unit.set_visible(bool(text))
 
-    def set_status(self, *, connected: bool, tooltip: str | None = None) -> None:
+    def set_status(
+        self,
+        *,
+        connected: bool,
+        tooltip: str | None = None,
+        battery_percent: int | None = None,
+    ) -> None:
         """Update the connection indicator and disconnected-value styling."""
+        status_display = (connected, tooltip, battery_percent if connected else None)
+        if status_display == self._status_display:
+            return
+        self._status_display = status_display
         self._connected = connected
         self.set_value(self._last_text)
-        self.dot.set_text("● Live" if connected else "○ Dead")
-        if connected:
+        show_battery = connected and battery_percent is not None
+        self.battery.set_visible(show_battery)
+        if show_battery:
+            self.battery.set_percent(battery_percent)
+            self.dot.set_text(f"{battery_percent}%")
+            tooltip = f"{tooltip or 'Sensor connected'} · Battery {battery_percent}%"
+        else:
+            self.dot.set_text("● Live" if connected else "○ Dead")
+        if connected and not show_battery:
             self.dot.add_css_class("metric-live")
         else:
             self.dot.remove_css_class("metric-live")
         self.dot.set_tooltip_text(tooltip or None)
+        self.status_indicator.set_tooltip_text(tooltip or None)
         self.set_tooltip_text(tooltip or None)
         self.dot.update_property(
             [Gtk.AccessibleProperty.LABEL],
@@ -121,4 +187,5 @@ class MetricTile(Gtk.Frame):
         self.set_status(
             connected=connected,
             tooltip=sensor.tooltip(connected=connected),
+            battery_percent=status.battery_for(sensor),
         )
