@@ -7,7 +7,7 @@ import struct
 from types import SimpleNamespace
 
 import pytest
-from bleaksport import CyclingMux, DeviceInfo, RunningMux
+from bleaksport import CyclingMux, CyclingSample, DeviceInfo, RunningMux, RunningSample
 from fitness_tracker.core.sensor_profile import SensorProfile
 from fitness_tracker.core.sensor_status import SensorKind, SensorStatus
 from fitness_tracker.core.sports import SportTypesEnum
@@ -35,7 +35,8 @@ def test_batteries_follow_each_physical_sensor_and_shared_roles(recorder):
     for address, battery in (("hr", 90), ("footpod", 60), ("power", 0)):
         recorder._on_device_info(address, DeviceInfo(battery_percent=battery))
 
-    assert recorder.sensor_batteries({SensorKind.POWER: "power"}) == {
+    sources = {SensorKind.POWER: "power", SensorKind.DISTANCE: "footpod"}
+    assert recorder.sensor_batteries(sources) == {
         SensorKind.HEART_RATE: 90,
         SensorKind.SPEED: 60,
         SensorKind.CADENCE: 60,
@@ -137,3 +138,60 @@ def test_lone_power_meter_has_a_battery_before_its_first_measurement(recorder):
 
     assert recorder.sensor_batteries() == {SensorKind.POWER: 70}
     assert recorder.sensor_batteries({SensorKind.POWER: None}) == {}
+
+
+def test_csc_battery_only_appears_on_cards_with_a_reading_from_it(recorder):
+    recorder._on_running_link("cadence", connected=True, roles={"csc": True})
+    recorder._on_device_info("cadence", DeviceInfo(battery_percent=70))
+
+    assert recorder.sensor_batteries() == {}
+    assert recorder.sensor_batteries({SensorKind.CADENCE: "cadence"}) == {SensorKind.CADENCE: 70}
+
+
+@pytest.mark.parametrize(
+    ("mux_type", "sample_type", "motion_role"),
+    [(RunningMux, RunningSample, "rsc"), (CyclingMux, CyclingSample, "csc")],
+)
+def test_reconnected_meter_does_not_refill_watts_from_the_mux_cache(
+    recorder,
+    mux_type,
+    sample_type,
+    motion_role,
+):
+    updates = []
+    disconnected = []
+    recorder.on_sample = updates.append
+    recorder._on_movement_disconnect = disconnected.append
+    handler = (
+        recorder._handle_running_sample
+        if mux_type is RunningMux
+        else recorder._handle_cycling_sample
+    )
+    mux = mux_type(on_sample=handler)
+    recorder._speed_mux = mux
+
+    async def reconnect():
+        motion = await mux._make_session(SimpleNamespace(address="motion"))
+        meter = await mux._make_session(SimpleNamespace(address="meter"))
+        recorder._on_running_link("motion", connected=True, roles={motion_role: True})
+        recorder._on_running_link("meter", connected=True, roles={"cps": True})
+        motion._emit(sample_type(timestamp_ms=1, speed_mps=3))
+        meter._emit(sample_type(timestamp_ms=2, power_watts=200))
+        await asyncio.sleep(0)
+
+        recorder._on_running_link("meter", connected=False, roles={})
+        # A callback already queued by the ending session can still arrive.
+        meter._emit(sample_type(timestamp_ms=3, power_watts=200))
+        await asyncio.sleep(0)
+        recorder._on_running_link("meter", connected=True, roles={"cps": True})
+        motion._emit(sample_type(timestamp_ms=4, speed_mps=3))
+        await asyncio.sleep(0)
+
+        fresh_meter = await mux._make_session(SimpleNamespace(address="meter"))
+        fresh_meter._emit(sample_type(timestamp_ms=5, power_watts=200))
+        await asyncio.sleep(0)
+
+    asyncio.run(reconnect())
+    assert [sample.power_watts for sample in updates] == [None, 200, None, None, 200]
+    assert [sample.speed_mps for sample in updates] == [3, 3, 3, 3, 3]
+    assert disconnected == ["meter"]

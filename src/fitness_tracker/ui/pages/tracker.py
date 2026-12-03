@@ -634,6 +634,17 @@ class TrackerPageUI:
             raise RuntimeError(msg)
 
     # ---- recorder callbacks (public)
+    def on_movement_disconnect(self, address: str) -> None:
+        """Clear cached readings when their BLE link drops, even if it reconnects quickly."""
+        metrics = self._live_metrics
+        if metrics.source_addresses.get(SensorKind.SPEED) == address:
+            metrics.speed_mps = 0.0
+        if metrics.source_addresses.get(SensorKind.CADENCE) == address:
+            metrics.cadence_spm = 0
+        if metrics.source_addresses.get(SensorKind.POWER) == address:
+            metrics.power_watts = 0
+        self._metrics_dirty = True
+
     def on_location_state(self, state: LocationState, _detail: str | None) -> None:
         """Notify once for outdoor location failures during a session."""
         environment = self._active_environment
@@ -753,7 +764,15 @@ class TrackerPageUI:
         cutoff = t_ms - self.window_ms
         self._times.append(t_ms)
         self._bpms.append(metrics.heart_rate_bpm)
-        self._powers.append(metrics.power_watts)
+        recorder = self.app.recorder
+        power_address = metrics.source_addresses.get(SensorKind.POWER)
+        stale_power = (
+            recorder is not None
+            and not self.app.test_mode
+            and power_address is not None
+            and power_address not in recorder.connected_movement_devices()
+        )
+        self._powers.append(0 if stale_power else metrics.power_watts)
         while self._times and self._times[0] < cutoff:
             self._times.popleft()
             self._bpms.popleft()
@@ -1218,21 +1237,33 @@ class TrackerPageUI:
             dist_ok = bool(rec.distance_connected)
 
         self._sync_workout_distance_source(connected=dist_ok)
-        if not speed_ok and self._live_metrics.speed_mps:
+        live_sources = self._live_metrics.source_addresses
+        displayed = self._displayed_source_addresses
+        if rec and not self.app.test_mode and (live_sources or displayed):
+            active = rec.connected_movement_devices()
+            stale_live = {
+                kind for kind, addr in live_sources.items() if addr and addr not in active
+            }
+            stale_displayed = {
+                kind for kind, addr in displayed.items() if addr and addr not in active
+            }
+        else:
+            stale_live = stale_displayed = set()
+        if (not speed_ok or SensorKind.SPEED in stale_live) and self._live_metrics.speed_mps:
             self._live_metrics.speed_mps = 0.0
             self._metrics_dirty = True
-        if not cad_ok and self._live_metrics.cadence_spm:
+        if (not cad_ok or SensorKind.CADENCE in stale_live) and self._live_metrics.cadence_spm:
             self._live_metrics.cadence_spm = 0
             self._metrics_dirty = True
-        if not pow_ok and self._live_metrics.power_watts:
+        if (not pow_ok or SensorKind.POWER in stale_live) and self._live_metrics.power_watts:
             self._live_metrics.power_watts = 0
             self._metrics_dirty = True
         status = SensorStatus(
             hr=hr_ok,
-            speed=speed_ok,
-            cadence=cad_ok,
-            power=pow_ok,
-            distance=dist_ok,
+            speed=speed_ok and SensorKind.SPEED not in stale_displayed,
+            cadence=cad_ok and SensorKind.CADENCE not in stale_displayed,
+            power=pow_ok and SensorKind.POWER not in stale_displayed,
+            distance=dist_ok and SensorKind.DISTANCE not in stale_displayed,
             batteries=(
                 rec.sensor_batteries(self._displayed_source_addresses)
                 if rec and not self.app.test_mode

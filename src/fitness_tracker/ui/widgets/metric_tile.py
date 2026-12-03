@@ -72,6 +72,7 @@ class MetricTile(Gtk.Frame):
         super().__init__()
         self.sensor = sensor
         self._connected = False
+        self._status_display: tuple[bool, str | None, int | None] | None = None
         self._last_text = "—"
         self.set_hexpand(True)
         self.set_size_request(100, -1)
@@ -148,6 +149,10 @@ class MetricTile(Gtk.Frame):
         battery_percent: int | None = None,
     ) -> None:
         """Update the connection indicator and disconnected-value styling."""
+        status_display = (connected, tooltip, battery_percent if connected else None)
+        if status_display == self._status_display:
+            return
+        self._status_display = status_display
         self._connected = connected
         self.set_value(self._last_text)
         show_battery = connected and battery_percent is not None
@@ -158,7 +163,7 @@ class MetricTile(Gtk.Frame):
             tooltip = f"{tooltip or 'Sensor connected'} · Battery {battery_percent}%"
         else:
             self.dot.set_text("● Live" if connected else "○ Dead")
-        if connected:
+        if connected and not show_battery:
             self.dot.add_css_class("metric-live")
         else:
             self.dot.remove_css_class("metric-live")

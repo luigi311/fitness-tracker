@@ -685,9 +685,11 @@ def test_battery_pills_restore_live_fallback_and_dead_label(app_stub, percent, c
     assert tile.battery.get_visible()
     assert tile.battery.percent == percent
     assert tile.battery.has_css_class(f"battery-{css}")
+    assert not tile.dot.has_css_class("metric-live")
     assert tile.dot.get_tooltip_text() == f"Power sensor connected · Battery {percent}%"
     view.set_statuses(SensorStatus(power=True))
     assert tile.dot.get_text() == "● Live"
+    assert tile.dot.has_css_class("metric-live")
     assert not tile.battery.get_visible()
     view.set_statuses(SensorStatus(batteries={"Power": percent}))
     assert tile.dot.get_text() == "○ Dead"

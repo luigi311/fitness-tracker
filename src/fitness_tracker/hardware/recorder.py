@@ -108,6 +108,28 @@ def _dispatch_direct(callback: Callable[..., object], *args: object) -> object:
     return callback(*args)
 
 
+def _forget_sample_sources[T: RunningSample | CyclingSample](
+    sample: T,
+    addresses: set[str],
+) -> T:
+    """Drop retained metrics only for the specified devices."""
+    stale = {
+        field: None for field, source in sample.source_addresses.items() if source in addresses
+    }
+    if not stale:
+        return sample
+    return sample.model_copy(
+        update={
+            **stale,
+            "source_addresses": {
+                field: source
+                for field, source in sample.source_addresses.items()
+                if field not in stale
+            },
+        },
+    )
+
+
 class _DisabledLocationSource:
     """No-op source used by test-mode recorders without an injected fake."""
 
@@ -140,6 +162,7 @@ class Recorder:
             None,
         ]
         | None = None,
+        on_movement_disconnect: Callable[[str], None] | None = None,
         test_mode: bool = False,
         dispatch: Callable[..., object] | None = None,
         location_source: LocationSource | None = None,
@@ -233,7 +256,7 @@ class Recorder:
         self._sample_processor = SampleProcessor(weight_kg=weight_kg)
 
         # Connection status
-        self._configure_device_info()
+        self._configure_device_info(on_movement_disconnect)
         self.hr_connected = False
         self._sensor_speed_connected = False
         self._sensor_cadence_connected = False
@@ -252,11 +275,13 @@ class Recorder:
         # BLE Discover devices
         self.devices: list[BLEDevice] = []
 
-    def _configure_device_info(self) -> None:
+    def _configure_device_info(self, on_movement_disconnect: Callable[[str], None] | None) -> None:
         self._link_roles: dict[str, dict[str, bool]] = {}
+        self._disconnected_movement: set[str] = set()
         self._device_info_lock = threading.Lock()
         self._device_info: dict[str, DeviceInfo] = {}
         self._hr_link_address: str | None = None
+        self._on_movement_disconnect = on_movement_disconnect
 
     def _configure_location_source(
         self,
@@ -1154,6 +1179,7 @@ class Recorder:
     # --- Running handling ---
     def _handle_running_sample(self, sample: RunningSample) -> None:
         """Normalize, dispatch, and store BLE readings while preserving GPS ownership."""
+        sample = self._drop_disconnected_readings(sample)
         logger.bind(data=sample).trace("Handling running sample")
         with self._recording_lock:
             generation = self._recording_generation
@@ -1183,6 +1209,7 @@ class Recorder:
 
     def _handle_cycling_sample(self, sample: CyclingSample) -> None:
         """Normalize, dispatch, and store cycling readings without replacing GPS metrics."""
+        sample = self._drop_disconnected_readings(sample)
         logger.bind(data=sample).trace("Handling cycling sample")
         with self._recording_lock:
             generation = self._recording_generation
@@ -1427,7 +1454,8 @@ class Recorder:
                 await mux.stop()
             finally:
                 self._speed_mux = None
-                self._link_roles.clear()
+                with self._device_info_lock:
+                    self._link_roles.clear()
                 self._sensor_speed_connected = False
                 self._sensor_cadence_connected = False
                 self._sensor_power_connected = False
@@ -1441,12 +1469,18 @@ class Recorder:
         roles: dict[str, bool],
     ) -> None:
         """Aggregate movement and power availability across active BLE device roles."""
+        notify_disconnect = False
         with self._device_info_lock:
+            reconnecting = addr in self._disconnected_movement
             if connected:
+                self._disconnected_movement.discard(addr)
                 self._link_roles[addr] = dict(roles)
             else:
-                self._link_roles.pop(addr, None)
+                notify_disconnect = self._link_roles.pop(addr, None) is not None
+                self._disconnected_movement.add(addr)
                 self._device_info.pop(addr, None)
+        if not connected or reconnecting:
+            self._forget_mux_source(addr)
         motion = any(
             active.get("rsc", False) or active.get("csc", False)
             for active in self._link_roles.values()
@@ -1458,6 +1492,22 @@ class Recorder:
             active.get("cps", False) for active in self._link_roles.values()
         )
         self._refresh_metric_connection_state()
+        if notify_disconnect and self._on_movement_disconnect is not None:
+            self._dispatch(self._on_movement_disconnect, addr)
+
+    def _forget_mux_source(self, address: str) -> None:
+        # The pinned mux carries measurements across connections. Purge this
+        # device both when it drops and after any late frames during teardown.
+        mux = self._speed_mux
+        if isinstance(mux, RunningMux) and mux._last is not None:  # noqa: SIM114, SLF001
+            mux._last = _forget_sample_sources(mux._last, {address})  # noqa: SLF001
+        elif isinstance(mux, CyclingMux) and mux._last is not None:  # noqa: SLF001
+            mux._last = _forget_sample_sources(mux._last, {address})  # noqa: SLF001
+
+    def _drop_disconnected_readings[T: RunningSample | CyclingSample](self, sample: T) -> T:
+        """Filter a late fused frame before it reaches rendering, averages, or storage."""
+        with self._device_info_lock:
+            return _forget_sample_sources(sample, self._disconnected_movement)
 
     async def _trainer_loop(self) -> None:
         trainer = self._configured_sensors[RecorderSensorKind.TRAINER]
@@ -1546,6 +1596,11 @@ class Recorder:
         with self._device_info_lock:
             self._device_info[address] = info
 
+    def connected_movement_devices(self) -> frozenset[str]:
+        """Return addresses of active running, cycling, and power sensor links."""
+        with self._device_info_lock:
+            return frozenset(self._link_roles)
+
     def sensor_batteries(
         self,
         displayed_sources: dict[SensorKind, str | None] | None = None,
@@ -1572,7 +1627,12 @@ class Recorder:
                     address = displayed_sources[kind]
                     sources[kind] = address if address in addresses else None
                 elif len(addresses) == 1 and not self._trainer_link_connected:
-                    sources[kind] = addresses[0]
+                    address = addresses[0]
+                    if kind is SensorKind.POWER or (
+                        kind in (SensorKind.SPEED, SensorKind.CADENCE)
+                        and self._link_roles[address].get("rsc")
+                    ):
+                        sources[kind] = address
             if self._gps_metrics is not None:
                 sources[SensorKind.SPEED] = sources[SensorKind.DISTANCE] = None
             return {

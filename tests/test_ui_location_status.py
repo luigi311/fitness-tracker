@@ -19,6 +19,7 @@ from fitness_tracker.core.environment import Environment
 from fitness_tracker.core.sensor_status import SensorKind
 from fitness_tracker.core.session_state import SessionState
 from fitness_tracker.core.sports import SportTypesEnum
+from fitness_tracker.core.units import UnitSystem
 from fitness_tracker.hardware.location import LocationState
 
 
@@ -782,12 +783,15 @@ def test_sensor_disconnects_clear_values_but_retain_total_distance(
 
 
 @pytest.mark.parametrize("render", ["_render_live_metrics", "refresh_units"])
-@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize(
+    ("connected", "footpod_connected"), [(True, True), (False, False), (False, True)],
+)
 @pytest.mark.parametrize("previous_source", ["footpod", "meter"])
 def test_power_battery_changes_when_the_matching_watts_are_rendered(
     headless_ui_classes,
     render,
     connected,
+    footpod_connected,
     previous_source,
 ):
     from bleaksport import RunningSample  # noqa: PLC0415
@@ -796,6 +800,8 @@ def test_power_battery_changes_when_the_matching_watts_are_rendered(
     tracker_type, _, _ = headless_ui_classes
     page, _, _, _ = _tracker_for_location_tests(tracker_type)
     page.app.test_mode = False
+    page.app.pebble_bridge = Mock()
+    page.app.unit_system = UnitSystem.METRIC
     battery_by_device = {"footpod": 22, "meter": 81}
     meter_watts = 200
     page.app.recorder = Mock(
@@ -804,6 +810,7 @@ def test_power_battery_changes_when_the_matching_watts_are_rendered(
         cadence_connected=False,
         power_connected=True,
         distance_connected=False,
+        connected_movement_devices=Mock(return_value=frozenset(battery_by_device)),
         sensor_batteries=Mock(
             side_effect=lambda sources: {
                 SensorKind.POWER: battery_by_device[sources[SensorKind.POWER]],
@@ -814,7 +821,8 @@ def test_power_battery_changes_when_the_matching_watts_are_rendered(
     page.mode_view = None
     page._displayed_source_addresses = {SensorKind.POWER: previous_source}
     page._live_metrics = LiveMetrics(
-        power_watts=150, source_addresses={SensorKind.POWER: previous_source},
+        power_watts=150,
+        source_addresses={SensorKind.POWER: previous_source},
     )
     page._metrics_dirty = True
     page._last_ms = 0
@@ -825,19 +833,58 @@ def test_power_battery_changes_when_the_matching_watts_are_rendered(
 
     page._update_live_motion_metrics(
         RunningSample(
-            timestamp_ms=1, power_watts=meter_watts, source_addresses={"power_watts": "meter"},
+            timestamp_ms=1,
+            power_watts=meter_watts,
+            source_addresses={"power_watts": "meter"},
         ),
     )
     page.update_metric_statuses()
     status = page.session_view.set_statuses.call_args.args[0]
     assert status.battery_for(SensorKind.POWER) == battery_by_device[previous_source]
 
-    page.app.recorder.power_connected = connected
+    devices = frozenset(
+        address
+        for address, active in (("meter", connected), ("footpod", footpod_connected))
+        if active
+    )
+    page.app.recorder.connected_movement_devices.return_value = devices
+    page.app.recorder.power_connected = bool(devices)
     getattr(page, render)()
-    assert page._set_cards.call_args.kwargs["watts"] == (meter_watts if connected else 0)
+    expected_watts = meter_watts if connected else 0
+    assert page._set_cards.call_args.kwargs["watts"] == expected_watts
+    if render == "_render_live_metrics":
+        assert page.app.pebble_bridge.update.call_args.kwargs["power_w"] == expected_watts
     status = page.session_view.set_statuses.call_args.args[0]
+    assert status.power is connected
     expected_battery = battery_by_device["meter"] if connected else None
     assert status.battery_for(SensorKind.POWER) == expected_battery
+
+
+def test_chart_stops_appending_watts_from_a_disconnected_source(headless_ui_classes):
+    from collections import deque  # noqa: PLC0415
+
+    from fitness_tracker.core.live_metrics import LiveMetrics  # noqa: PLC0415
+
+    tracker_type, _, _ = headless_ui_classes
+    page, _, _, _ = _tracker_for_location_tests(tracker_type)
+    page.app.test_mode = False
+    page.app.recorder = Mock(connected_movement_devices=Mock(return_value={"meter", "footpod"}))
+    page._live_metrics = LiveMetrics(power_watts=200, source_addresses={SensorKind.POWER: "meter"})
+    page._times, page._bpms, page._powers = deque(), deque(), deque()
+    page.window_ms = 1000
+    page._bpm_max = 0
+    page._last_ms = 0
+    page._append_chart_sample()
+
+    page.app.recorder.connected_movement_devices.return_value = {"footpod"}
+    page._last_ms = 100
+    page._append_chart_sample()
+    assert list(page._powers) == [200, 0]
+
+    page.on_movement_disconnect("meter")
+    page.app.recorder.connected_movement_devices.return_value = {"meter", "footpod"}
+    page._append_chart_sample()
+    assert list(page._powers) == [200, 0, 0]
 
 
 def test_gps_selector_keeps_selection_and_empty_scan_feedback(headless_ui_classes):

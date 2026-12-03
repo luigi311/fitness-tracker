@@ -637,6 +637,7 @@ class FitnessAppUI(Adw.Application):
                     weight_kg=self.app_settings.personal.weight_kg,
                     sport_type=request.sport_type,
                     on_sample_update=self.tracker.on_sample,
+                    on_movement_disconnect=self.tracker.on_movement_disconnect,
                     database=self.database,
                     on_error=self.show_toast,
                     test_mode=self.test_mode,
