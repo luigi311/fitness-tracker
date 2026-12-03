@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from fitness_tracker.core.sensor_status import SensorStatus
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, Pango  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Gtk, Pango  # noqa: E402  # ty:ignore[missing-module-member]
 
 _BATTERY_LOW_PERCENT = 20
 _BATTERY_MEDIUM_PERCENT = 50

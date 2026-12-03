@@ -15,7 +15,7 @@ from fitness_tracker.workouts import discover_workouts, format_workout_summary, 
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
 
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402  # ty:ignore[missing-module-member]
 
 if TYPE_CHECKING:
     from collections.abc import Callable

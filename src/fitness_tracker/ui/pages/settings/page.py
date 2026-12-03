@@ -39,7 +39,7 @@ from fitness_tracker.ui.pages.settings.sections import (
 )
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
-from gi.repository import Adw, GLib, Gtk  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Adw, GLib, Gtk  # noqa: E402  # ty:ignore[missing-module-member]
 
 
 def _idle_once(callback: Callable[[], object]) -> None:

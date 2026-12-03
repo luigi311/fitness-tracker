@@ -9,7 +9,7 @@ import cairo
 import gi
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
-from gi.repository import Gdk, GObject, Gtk, Pango, PangoCairo  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Gdk, GObject, Gtk, Pango, PangoCairo  # noqa: E402  # ty:ignore[missing-module-member]
 
 if TYPE_CHECKING:
     from collections.abc import Callable

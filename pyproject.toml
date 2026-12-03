@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fitness-tracker"
-version = "6.1.0"
+version = "6.2.0"
 description = "Fitness tracker for logging workings like running and cycling"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -46,7 +46,6 @@ fitness-tracker = "fitness_tracker.__main__:main"
 
 [tool.setuptools.package-data]
 "fitness_tracker.data" = ["workouts/*.json"]
-
 
 [tool.ruff]
 line-length = 100
@@ -96,3 +95,6 @@ bleaksport = { git = "https://github.com/luigi311/bleaksport", branch = "main" }
 workout-parser = { git = "https://github.com/luigi311/workout_parser", branch = "main" }
 # Pin to rev as there is no new release that fixes packaging
 req2flatpak = { git = "https://github.com/johannesjh/req2flatpak", rev = "ad1484bbcd57fcdad88b015d15e6a2d5765b832d" }
+
+[tool.uv]
+exclude-newer = "5 days"

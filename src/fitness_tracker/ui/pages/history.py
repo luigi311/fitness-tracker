@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from fitness_tracker.ui.app import FitnessAppUI
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402  # ty:ignore[missing-module-member]
 
 
 def _format_float(v: float | None, unit: str = "", digits: int = 0) -> str:

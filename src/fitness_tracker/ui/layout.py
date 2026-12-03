@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from fitness_tracker.core.layout import LayoutFrame, fit_layout
 
 if TYPE_CHECKING:
-    from gi.repository import Gtk  # ty:ignore[unresolved-import]
+    from gi.repository import Gtk  # ty:ignore[missing-module-member]
 
 
 def layout_owner(widget: Gtk.Widget) -> Gtk.Widget | None:

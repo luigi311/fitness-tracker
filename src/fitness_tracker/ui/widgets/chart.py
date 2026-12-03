@@ -14,7 +14,7 @@ from matplotlib.ticker import MultipleLocator
 from fitness_tracker.core.zones import hex_to_rgb
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Gtk  # noqa: E402  # ty:ignore[missing-module-member]
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

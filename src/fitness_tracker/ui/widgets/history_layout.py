@@ -11,7 +11,7 @@ from fitness_tracker.core.layout import LayoutFamily
 from fitness_tracker.ui.layout import layout_frame, layout_owner
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
-from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402  # ty:ignore[missing-module-member]
 
 if TYPE_CHECKING:
     from fitness_tracker.ui.widgets.chart import CompareChart

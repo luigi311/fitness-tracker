@@ -66,6 +66,27 @@
         type="desktop-id"
     >com.luigi311.fitness-tracker.desktop</launchable>
     <releases>
+        <release version="6.2.0" date="2026-12-03">
+            <url
+                type="details"
+            >https://github.com/luigi311/fitness-tracker/releases/tag/v6.2.0</url>
+            <description>
+                <p>
+                    Features
+                </p>
+                <ul>
+                    <li>Show the battery level of each Bluetooth sensor in the Tracker, with a color-coded gauge and percentage next to the measurement it supplies</li>
+                </ul>
+                <p>
+                    Fixes
+                </p>
+                <ul>
+                    <li>Clear a sensor's readings and battery level when it disconnects, so stale values are no longer shown, and restore them when it reconnects</li>
+                    <li>Make heart-rate streaming more reliable by accepting BPM-only samples from sensors that don't report RR intervals</li>
+                    <li>Fix reconnecting to sensors by cleaning up stale device addresses and BlueZ device entries</li>
+                </ul>
+            </description>
+        </release>
         <release version="6.1.0" date="2026-11-10">
             <url
                 type="details"

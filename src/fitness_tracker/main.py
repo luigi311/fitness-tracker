@@ -13,7 +13,7 @@ from loguru import logger
 from loguru._defaults import LOGURU_FORMAT
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
-from gi.repository import GLib  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import GLib  # noqa: E402  # ty:ignore[missing-module-member]
 
 _LOGURU_COLOR_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 

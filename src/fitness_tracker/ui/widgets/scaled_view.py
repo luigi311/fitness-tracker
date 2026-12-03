@@ -11,7 +11,7 @@ import gi
 from fitness_tracker.core.layout import fit_layout
 
 gi.require_versions({"Gtk": "4.0", "Gsk": "4.0"})
-from gi.repository import Gdk, GLib, GObject, Gsk, Gtk  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Gdk, GLib, GObject, Gsk, Gtk  # noqa: E402  # ty:ignore[missing-module-member]
 
 
 @cache

@@ -37,7 +37,7 @@ from fitness_tracker.ui.widgets.scaled_view import ScaledView
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402  # ty:ignore[missing-module-member]
 
 _NAVIGATION_CSS = b"""
 .consistent-header { min-height: 32px; padding: 0; }

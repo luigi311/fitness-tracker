@@ -72,7 +72,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/luigi311/cobble
-        commit: 5a0b0dea902f765d6b46b232a08bb440c05c2b7d
+        commit: c8e29a9f58dc4c5a4a9a1806904640350c6b5885
 
   - name: python3-workout-parser
     buildsystem: simple

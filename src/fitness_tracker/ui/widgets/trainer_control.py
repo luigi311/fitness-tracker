@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GObject, Gtk  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import GObject, Gtk  # noqa: E402  # ty:ignore[missing-module-member]
 
 _MODE_BUTTON_HEIGHT = 48
 _ADJUST_BUTTON_HEIGHT = 48

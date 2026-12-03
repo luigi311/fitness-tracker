@@ -55,10 +55,10 @@ from fitness_tracker.workout_execution import (
 from fitness_tracker.workouts import format_step_remaining
 
 gi.require_versions({"Gtk": "4.0", "Adw": "1"})
-from gi.repository import Adw, GLib  # noqa: E402  # ty:ignore[unresolved-import]
+from gi.repository import Adw, GLib  # noqa: E402  # ty:ignore[missing-module-member]
 
 if TYPE_CHECKING:
-    from gi.repository import Gtk  # ty:ignore[unresolved-import]
+    from gi.repository import Gtk  # ty:ignore[missing-module-member]
     from workout_parser.models import Workout
 
     from fitness_tracker.hardware.recorder import Recorder
