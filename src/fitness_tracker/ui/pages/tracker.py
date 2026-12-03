@@ -27,7 +27,7 @@ from fitness_tracker.core.guidance import (
 )
 from fitness_tracker.core.live_metrics import LiveMetrics
 from fitness_tracker.core.metric_averages import MetricAverages
-from fitness_tracker.core.sensor_status import SensorStatus
+from fitness_tracker.core.sensor_status import SensorKind, SensorStatus
 from fitness_tracker.core.session_capabilities import SessionCapabilities
 from fitness_tracker.core.session_state import SessionState
 from fitness_tracker.core.simulator import SensorSimulator, SimulatedReading, SimulationTarget
@@ -103,6 +103,7 @@ class TrackerPageUI:
 
         # live sensor cache
         self._live_metrics = LiveMetrics()
+        self._displayed_source_addresses: dict[SensorKind, str | None] = {}
         self._session_averages = MetricAverages()
         self._step_averages = MetricAverages()
         self._metrics_dirty = False
@@ -665,13 +666,26 @@ class TrackerPageUI:
         """Merge independent sensors without clearing values absent from a sample."""
         if sample.speed_mps is not None:
             self._live_metrics.speed_mps = sample.speed_mps
+            self._live_metrics.source_addresses[SensorKind.SPEED] = sample.source_addresses.get(
+                "speed_mps",
+            )
+        cadence_field = "cadence_spm" if isinstance(sample, RunningSample) else "cadence_rpm"
         cadence = sample.cadence_spm if isinstance(sample, RunningSample) else sample.cadence_rpm
         if cadence is not None:
             self._live_metrics.cadence_spm = int(cadence)
+            self._live_metrics.source_addresses[SensorKind.CADENCE] = sample.source_addresses.get(
+                cadence_field,
+            )
         if sample.distance_m is not None:
             self._live_metrics.distance_m = sample.distance_m
+            self._live_metrics.source_addresses[SensorKind.DISTANCE] = sample.source_addresses.get(
+                "distance_m",
+            )
         if sample.power_watts is not None:
             self._live_metrics.power_watts = int(sample.power_watts)
+            self._live_metrics.source_addresses[SensorKind.POWER] = sample.source_addresses.get(
+                "power_watts",
+            )
 
     def on_sample(
         self,
@@ -750,6 +764,7 @@ class TrackerPageUI:
     def _render_live_metrics(self) -> None:
         if not self._metrics_dirty:
             return
+        self._metrics_dirty = False
 
         metrics = self._live_metrics
         bpm = metrics.heart_rate_bpm
@@ -765,33 +780,20 @@ class TrackerPageUI:
         if self.session_view:
             self.session_view.update_chart(x, hr, pw, hr_rgb=rgb)
 
-        # cards/timer
-        speed_mps = metrics.speed_mps
-        cadence = metrics.cadence_spm
-        dist_m = metrics.distance_m
-        watts_val = round(metrics.power_watts)
-
-        self._set_cards(
-            distance_m=dist_m,
-            speed_mps=speed_mps,
-            cadence=cadence,
-            bpm=bpm,
-            watts=watts_val,
-        )
+        self._render_metric_cards(metrics)
 
         # pebble bridge
         if self.app.pebble_bridge:
             self.app.pebble_bridge.update(
                 hr=int(bpm),
-                speed_mps=speed_mps,
-                cadence=int(cadence),
-                dist_m=dist_m,
-                power_w=int(watts_val),
+                speed_mps=metrics.speed_mps,
+                cadence=metrics.cadence_spm,
+                dist_m=metrics.distance_m,
+                power_w=round(metrics.power_watts),
                 units=int(self.app.unit_system == UnitSystem.IMPERIAL),
             )
 
         self._publish_pebble_averages()
-        self._metrics_dirty = False
 
     # ---- workout guidance
     def _biased_target_values(
@@ -1231,6 +1233,11 @@ class TrackerPageUI:
             cadence=cad_ok,
             power=pow_ok,
             distance=dist_ok,
+            batteries=(
+                rec.sensor_batteries(self._displayed_source_addresses)
+                if rec and not self.app.test_mode
+                else {}
+            ),
         )
         if self.session_view:
             self.session_view.set_statuses(status)
@@ -1255,6 +1262,7 @@ class TrackerPageUI:
     def _reset_buffers(self) -> None:
         """Clear live readings, averages, chart buffers, and workout distance state."""
         self._live_metrics = LiveMetrics()
+        self._displayed_source_addresses = {}
         self._metrics_dirty = True
         self._session_averages = MetricAverages()
         self._step_averages = MetricAverages()
@@ -1285,14 +1293,7 @@ class TrackerPageUI:
         if self.mode_view:
             self.mode_view.set_unit_system(self.app.unit_system)
         if self.session_view:
-            metrics = self._live_metrics
-            self._set_cards(
-                distance_m=metrics.distance_m,
-                speed_mps=metrics.speed_mps,
-                cadence=metrics.cadence_spm,
-                bpm=metrics.heart_rate_bpm,
-                watts=round(metrics.power_watts),
-            )
+            self._render_metric_cards(self._live_metrics)
             session = self._workout_session
             if self.session_view and session and session.snapshot:
                 self.session_view.set_step_remaining_text(
@@ -1301,6 +1302,19 @@ class TrackerPageUI:
                 self._update_workout_guidance(
                     session.snapshot.model_copy(update={"step_changed": False}),
                 )
+
+    def _render_metric_cards(self, metrics: LiveMetrics) -> None:
+        """Render measurements and update their battery sources together."""
+        if self._displayed_source_addresses != metrics.source_addresses:
+            self._displayed_source_addresses = metrics.source_addresses.copy()
+        self.update_metric_statuses()
+        self._set_cards(
+            distance_m=metrics.distance_m,
+            speed_mps=metrics.speed_mps,
+            cadence=metrics.cadence_spm,
+            bpm=metrics.heart_rate_bpm,
+            watts=round(metrics.power_watts),
+        )
 
     def refresh_theme(self) -> None:
         """Restyle the active live chart after a desktop theme change."""

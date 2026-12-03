@@ -16,6 +16,7 @@ import gi
 import gi.repository
 import pytest
 from fitness_tracker.core.environment import Environment
+from fitness_tracker.core.sensor_status import SensorKind
 from fitness_tracker.core.session_state import SessionState
 from fitness_tracker.core.sports import SportTypesEnum
 from fitness_tracker.hardware.location import LocationState
@@ -318,6 +319,7 @@ def _tracker_for_location_tests(
     page._workout_session = None
     page._timer_source_id = None
     page._trainer_target_throttle = Mock()
+    page._displayed_source_addresses = {}
     return page, view, recorder, toasts
 
 
@@ -696,6 +698,9 @@ def test_independent_gps_and_bluetooth_samples_preserve_live_values(headless_ui_
         distance_m=10,
         cadence_spm=175,
         power_watts=260,
+        source_addresses=dict.fromkeys(
+            (SensorKind.SPEED, SensorKind.DISTANCE, SensorKind.CADENCE, SensorKind.POWER),
+        ),
     )
     page._update_live_motion_metrics(RunningSample(timestamp_ms=2000, speed_mps=0))
     assert page._live_metrics.speed_mps == 0
@@ -721,7 +726,10 @@ def test_new_session_drops_old_values_before_merging_gps_samples(headless_ui_cla
     page._reset_buffers()
     page._update_live_motion_metrics(RunningSample(timestamp_ms=0, speed_mps=2, distance_m=0))
 
-    assert page._live_metrics == LiveMetrics(speed_mps=2)
+    assert page._live_metrics == LiveMetrics(
+        speed_mps=2,
+        source_addresses=dict.fromkeys((SensorKind.SPEED, SensorKind.DISTANCE)),
+    )
     assert page._metrics_dirty
     assert not page._times
 
@@ -759,6 +767,7 @@ def test_sensor_disconnects_clear_values_but_retain_total_distance(
         cadence_connected=False,
         power_connected=False,
         distance_connected=motion_connected,
+        sensor_batteries=Mock(return_value={"Speed": 20}),
     )
     page.session_view = Mock()
     page._live_metrics = LiveMetrics(speed_mps=3, cadence_spm=170, distance_m=10, power_watts=250)
@@ -766,8 +775,69 @@ def test_sensor_disconnects_clear_values_but_retain_total_distance(
 
     page.update_metric_statuses()
 
+    status = page.session_view.set_statuses.call_args.args[0]
+    assert status.battery_for(SensorKind.SPEED) == (20 if motion_connected else None)
     assert page._live_metrics == LiveMetrics(speed_mps=expected_speed, distance_m=10)
     assert page._metrics_dirty
+
+
+@pytest.mark.parametrize("render", ["_render_live_metrics", "refresh_units"])
+@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize("previous_source", ["footpod", "meter"])
+def test_power_battery_changes_when_the_matching_watts_are_rendered(
+    headless_ui_classes,
+    render,
+    connected,
+    previous_source,
+):
+    from bleaksport import RunningSample  # noqa: PLC0415
+    from fitness_tracker.core.live_metrics import LiveMetrics  # noqa: PLC0415
+
+    tracker_type, _, _ = headless_ui_classes
+    page, _, _, _ = _tracker_for_location_tests(tracker_type)
+    page.app.test_mode = False
+    battery_by_device = {"footpod": 22, "meter": 81}
+    meter_watts = 200
+    page.app.recorder = Mock(
+        hr_connected=False,
+        speed_connected=False,
+        cadence_connected=False,
+        power_connected=True,
+        distance_connected=False,
+        sensor_batteries=Mock(
+            side_effect=lambda sources: {
+                SensorKind.POWER: battery_by_device[sources[SensorKind.POWER]],
+            },
+        ),
+    )
+    page.session_view = Mock()
+    page.mode_view = None
+    page._displayed_source_addresses = {SensorKind.POWER: previous_source}
+    page._live_metrics = LiveMetrics(
+        power_watts=150, source_addresses={SensorKind.POWER: previous_source},
+    )
+    page._metrics_dirty = True
+    page._last_ms = 0
+    page._times = page._bpms = page._powers = []
+    page.window_ms = 1000
+    page._set_cards = Mock()
+    page._publish_pebble_averages = Mock()
+
+    page._update_live_motion_metrics(
+        RunningSample(
+            timestamp_ms=1, power_watts=meter_watts, source_addresses={"power_watts": "meter"},
+        ),
+    )
+    page.update_metric_statuses()
+    status = page.session_view.set_statuses.call_args.args[0]
+    assert status.battery_for(SensorKind.POWER) == battery_by_device[previous_source]
+
+    page.app.recorder.power_connected = connected
+    getattr(page, render)()
+    assert page._set_cards.call_args.kwargs["watts"] == (meter_watts if connected else 0)
+    status = page.session_view.set_statuses.call_args.args[0]
+    expected_battery = battery_by_device["meter"] if connected else None
+    assert status.battery_for(SensorKind.POWER) == expected_battery
 
 
 def test_gps_selector_keeps_selection_and_empty_scan_feedback(headless_ui_classes):

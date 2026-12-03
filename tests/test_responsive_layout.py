@@ -674,6 +674,28 @@ def test_missing_sensor_and_untargeted_step_clear_gauge_reading(app_stub):
 
 
 @pytest.mark.parametrize(
+    ("percent", "css"),
+    [(0, "low"), (20, "low"), (21, "medium"), (50, "medium"), (51, "high"), (100, "high")],
+)
+def test_battery_pills_restore_live_fallback_and_dead_label(app_stub, percent, css):
+    view, _callbacks = make_session(app_stub, "trainer")
+    tile = view.card_power
+    view.set_statuses(SensorStatus(power=True, batteries={"Power": percent}))
+    assert tile.dot.get_text() == f"{percent}%"
+    assert tile.battery.get_visible()
+    assert tile.battery.percent == percent
+    assert tile.battery.has_css_class(f"battery-{css}")
+    assert tile.dot.get_tooltip_text() == f"Power sensor connected · Battery {percent}%"
+    view.set_statuses(SensorStatus(power=True))
+    assert tile.dot.get_text() == "● Live"
+    assert not tile.battery.get_visible()
+    view.set_statuses(SensorStatus(batteries={"Power": percent}))
+    assert tile.dot.get_text() == "○ Dead"
+    assert not tile.battery.get_visible()
+    assert tile.dot.get_tooltip_text() == "Power sensor not connected"
+
+
+@pytest.mark.parametrize(
     ("width", "height"),
     [(360, 650), (720, 310), (360, 380), (540, 590), (432, 496), (496, 432)],
 )
@@ -1365,9 +1387,9 @@ def test_portrait_equipment_shows_controls_and_all_readings(app_stub, width, hei
         assert view.btn_next.get_parent() is view._workout_navigation
         assert_inside(view._workout_navigation, view._footer)
         for tile in view._status_tiles:
-            assert tile.dot.get_parent() is tile.value.get_parent()
+            assert tile.status_indicator.get_parent() is tile.value.get_parent()
             _, number = tile.value.compute_bounds(tile)
-            _, source = tile.dot.compute_bounds(tile)
+            _, source = tile.status_indicator.compute_bounds(tile)
             assert number.get_x() + number.get_width() <= source.get_x()
             assert number.get_y() <= source.get_y()
             assert source.get_y() + source.get_height() <= number.get_y() + number.get_height()
@@ -1424,27 +1446,34 @@ def test_oneplus_six_portrait_avoids_scroll_with_eleven_point_font(app_stub, kin
         settle()
 
 
+@pytest.mark.parametrize("battery_percent", [None, 0, 100])
 @pytest.mark.parametrize("connected", [True, False])
 @pytest.mark.parametrize(
     ("width", "height"),
     [(360, 720), (720, 360), (540, 620), (620, 540), (240, 480), (480, 240)],
 )
-def test_source_placement_preserves_long_distance(app_stub, width, height, connected):
+def test_source_placement_preserves_long_distance(
+    app_stub, width, height, connected, battery_percent,
+):
     """Keep Live/Dead labels beside portrait readings and underneath wider layouts."""
     view, callbacks = make_session(app_stub, "trainer")
     tile = view.card_distance
     tile.set_value("100.00")
-    tile.set_status(connected=connected)
+    tile.set_status(connected=connected, battery_percent=battery_percent)
     window = show_view(view, width, height, production_shell=True)
     try:
         assert tile.value.get_text() == "100.00"
-        assert tile.dot.get_text() == ("● Live" if connected else "○ Dead")
+        expected = f"{battery_percent}%" if battery_percent is not None else "● Live"
+        assert tile.dot.get_text() == (expected if connected else "○ Dead")
+        assert tile.battery.get_visible() == (connected and battery_percent is not None)
+        if tile.battery.get_visible():
+            assert_inside(tile.battery, tile)
         assert tile.value.measure(Gtk.Orientation.HORIZONTAL, -1)[1] <= tile.value.get_width()
         assert tile.dot.measure(Gtk.Orientation.HORIZONTAL, -1)[1] <= tile.dot.get_width()
         assert_inside(tile.value, tile)
         assert_inside(tile.dot, tile)
         _, number = tile.value.compute_bounds(tile)
-        _, source = tile.dot.compute_bounds(tile)
+        _, source = tile.status_indicator.compute_bounds(tile)
         if view.layout_family is LayoutFamily.PORTRAIT:
             assert number.get_x() + number.get_width() <= source.get_x()
             assert number.get_y() <= source.get_y()
